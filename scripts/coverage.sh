@@ -4,10 +4,16 @@
 #
 #   scripts/coverage.sh summary <result.xcresult>          # coverage summary as JSON
 #   scripts/coverage.sh report <summary.json> [<history>]  # Markdown report
+#   scripts/coverage.sh history <history>                  # main's recent coverage (CI only)
 #
 # A history file holds one summary per line, oldest first; its last line is the baseline
 # that changes are measured against. In GitHub Actions, the report goes to the run's summary
 # page and its headline becomes an annotation, a warning if coverage fell.
+#
+# Each push to main uploads its summary as a coverage-summary artifact. `history` downloads
+# the last ten from runs on main that started before this one, in the order they started
+# (which is the order they were pushed), however their runs finished. Coverage is reported,
+# never enforced, so `history` warns rather than fails when GitHub can't provide them.
 
 set -euo pipefail
 
@@ -21,6 +27,14 @@ repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 fail() {
     echo "error: $*" >&2
     exit 1
+}
+
+warn() {
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+        echo "::warning title=Coverage::$*"
+    else
+        echo "warning: $*" >&2
+    fi
 }
 
 summary() {
@@ -70,6 +84,7 @@ readonly JQ_HELPERS='
 report() {
     local current="$1" history_file="${2:-}" history="[]"
     [[ -s "$current" ]] || fail "no coverage summary at $current"
+    jq -e '.lines.total > 0' "$current" >/dev/null 2>&1 || fail "$current has no coverage in it"
     if [[ -n "$history_file" && -s "$history_file" ]]; then
         history="$(jq -cs . "$history_file" 2>/dev/null)" || {
             echo "warning: ignoring unreadable coverage history $history_file" >&2
@@ -120,8 +135,35 @@ report() {
           end' "$current"
 }
 
+history() {
+    local history_file="$1"
+    : > "$history_file"
+    [[ -n "${GITHUB_REPOSITORY:-}" && -n "${GITHUB_RUN_ID:-}" ]] ||
+        fail "history needs GITHUB_REPOSITORY and GITHUB_RUN_ID, as set in GitHub Actions"
+
+    local runs
+    if ! runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=coverage-summary&per_page=100" |
+        jq -r --argjson this_run "$GITHUB_RUN_ID" '
+            [.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main"
+                and .workflow_run.id < $this_run)]
+            | unique_by(.workflow_run.id) | .[-10:][] | .workflow_run.id')"; then
+        warn "couldn't list main's coverage, so there's no baseline"
+        return 0
+    fi
+
+    local run downloads="$history_file.runs"
+    for run in $runs; do
+        if gh run download "$run" --name coverage-summary --dir "$downloads/$run" >/dev/null 2>&1 &&
+            jq -ce 'select(.lines.total > 0)' "$downloads/$run/unit-coverage.json" >> "$history_file" 2>/dev/null; then
+            continue
+        fi
+        warn "couldn't read the coverage from run $run, so it's left out"
+    done
+}
+
 case "${1:-}" in
     summary) [[ $# == 2 ]] || fail "usage: $0 summary <result.xcresult>"; summary "$2" ;;
     report) [[ $# == 2 || $# == 3 ]] || fail "usage: $0 report <summary.json> [<history>]"; report "$2" "${3:-}" ;;
-    *) fail "usage: $0 summary <result.xcresult> | report <summary.json> [<history>]" ;;
+    history) [[ $# == 2 ]] || fail "usage: $0 history <history>"; history "$2" ;;
+    *) fail "usage: $0 summary <result.xcresult> | report <summary.json> [<history>] | history <history>" ;;
 esac

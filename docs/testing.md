@@ -66,9 +66,9 @@ After the unit tests pass, CI compares their coverage with main's:
 
 - The run's summary page gets a table of coverage by folder, with the change in percentage points against main and, beneath it, the last ten runs on main.
 - The headline (for example `15.7% of lines (+0.3), 26.0% of functions (0.0), against main at 4ae86e8`) becomes an annotation on the run and the pull request. It's a warning if line or function coverage fell by 0.1 points or more, and a notice otherwise.
-- Coverage never fails the check. There's no threshold yet, see below.
+- Coverage never fails the check: there's no threshold yet (see below), and if GitHub can't provide main's coverage or the report can't be made, the run warns and carries on. The coverage steps also have `continue-on-error`, so even an unexpected failure in them leaves the check to the tests.
 
-The baseline is kept as the `coverage-history` artifact: every passing push to `main` downloads the newest one, adds a line with its own coverage summary (keeping the last 100) and uploads it again, kept for 90 days. Each run, pull request or push, compares itself with the last line. If no run on `main` has uploaded the history in the last 90 days, the next push to `main` starts it again, and until then reports say there's no baseline. Two pushes to `main` that run at the same time both start from the same history, so one of their entries is lost; that only thins the trend.
+Every push to `main` whose tests pass and whose coverage can be reported uploads its summary as a `coverage-summary` artifact, kept for 90 days. A run, pull request or push, downloads the last ten of those from runs on `main` that started before it, in the order the runs started. Pushes to `main` run side by side and can finish in any order, but they start in the order they were pushed, so the newest push is always the baseline and none drops out of the trend. A push still running when another run starts isn't in that run's comparison yet. If no run on `main` has uploaded coverage in the last 90 days, reports say there's no baseline until the next push to `main`.
 
 ### Locally
 
@@ -77,7 +77,9 @@ scripts/test.sh
 scripts/coverage.sh report build/TestResults/unit-20261128-223024-coverage.json
 ```
 
-prints the same table, without changes unless you pass a history file as a second argument (download one with `gh run download <run id> --name coverage-history`). `scripts/coverage.sh summary <result bundle>` writes the summary JSON for any result bundle.
+prints the same table, without changes unless you pass a history file as a second argument: one summary per line, oldest first (a run's summary is in its `coverage-summary` artifact, `gh run download <run id> --name coverage-summary`). `scripts/coverage.sh summary <result bundle>` writes the summary JSON for any result bundle.
+
+`scripts/coverage-test.sh` tests the history and report logic, including runs on `main` finishing out of order and GitHub failing to provide coverage, against a stand-in for the GitHub CLI. It needs only bash and jq, and CI runs it before reporting coverage.
 
 ### Thresholds later
 
@@ -110,7 +112,7 @@ A newer push to a pull request cancels the run already going for it. Every push 
 
 ### Artifact retention
 
-Test result artifacts are kept for 14 days (`retention-days: 14` in both workflows), well under the repository's default of 90, and then deleted by GitHub. The `coverage-history` artifact is a few kilobytes and kept for 90 days, as it's the coverage baseline. The unit-test workflow uploads only when a run fails. A failing unit run uploads about 2 MB. A failing UI run uploads around 65 MB, most of it what Xcode keeps in the result bundle for a failed UI test (screen recordings and its own diagnostics). Download a run's artifact from its page, or with `gh run download <run id>`.
+Test result artifacts are kept for 14 days (`retention-days: 14` in both workflows), well under the repository's default of 90, and then deleted by GitHub. Each push to `main` also uploads a `coverage-summary` artifact of a few kilobytes, kept for 90 days as the coverage baseline. The unit-test workflow uploads only when a run fails. A failing unit run uploads about 2 MB. A failing UI run uploads around 65 MB, most of it what Xcode keeps in the result bundle for a failed UI test (screen recordings and its own diagnostics). Download a run's artifact from its page, or with `gh run download <run id>`.
 
 To bump XcodeGen, update `XCODEGEN_VERSION` and `XCODEGEN_SHA256` in `.github/actions/setup-toolchain/action.yml` together (`shasum -a 256 xcodegen.zip` on the release's `xcodegen.zip`).
 

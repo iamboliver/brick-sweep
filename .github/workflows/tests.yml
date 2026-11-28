@@ -9,7 +9,7 @@ on:
 
 permissions:
   contents: read
-  # To download main's coverage history from an earlier run.
+  # To download main's coverage from earlier runs.
   actions: read
 
 # A newer push to a pull request supersedes the run in progress. Pushes to main get a
@@ -34,36 +34,34 @@ jobs:
           RESULT_BUNDLE_PATH: build/TestResults/unit.xcresult
         run: scripts/test.sh unit
 
-      # Pushes to main keep a coverage history as an artifact: each one downloads the last
-      # and adds its own coverage. Its last entry is the baseline a run is compared with.
+      - name: Test coverage scripts
+        run: scripts/coverage-test.sh
+
+      # Coverage is reported, never enforced: anything going wrong from here is a warning,
+      # and continue-on-error keeps even an unexpected failure from failing the check.
+      # Each push to main uploads its coverage, and runs compare theirs with main's latest.
       - name: Report coverage
+        id: coverage
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          run_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=coverage-history&per_page=100" \
-            --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main")] | max_by(.created_at) | .workflow_run.id // empty')"
-          if [[ -n "$run_id" ]]; then
-            gh run download "$run_id" --name coverage-history --dir build/coverage-baseline ||
-              echo "::warning::Couldn't download the coverage history from run $run_id"
+          scripts/coverage.sh history build/coverage-history.jsonl
+          if scripts/coverage.sh report build/TestResults/unit-coverage.json build/coverage-history.jsonl; then
+            echo "reported=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Coverage::Couldn't report this run's coverage, so it isn't recorded"
           fi
-          scripts/coverage.sh report build/TestResults/unit-coverage.json build/coverage-baseline/coverage-history.jsonl
 
-      - name: Record coverage history
-        if: github.event_name == 'push'
-        run: |
-          mkdir -p build/coverage-history
-          {
-            tail -n 99 build/coverage-baseline/coverage-history.jsonl 2>/dev/null || true
-            jq -c . build/TestResults/unit-coverage.json
-          } > build/coverage-history/coverage-history.jsonl
-
-      - name: Upload coverage history
-        if: github.event_name == 'push'
+      - name: Record coverage
+        if: github.event_name == 'push' && steps.coverage.outputs.reported == 'true'
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-history
-          path: build/coverage-history/coverage-history.jsonl
+          name: coverage-summary
+          path: build/TestResults/unit-coverage.json
           retention-days: 90
+          overwrite: true
 
       - name: Upload test results
         if: failure()
