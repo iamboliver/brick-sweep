@@ -70,6 +70,18 @@ if [[ -z "$simulator_udid" ]]; then
         "(install the iOS $simulator_os runtime first in Xcode > Settings > Components if it is missing)"
 fi
 
+# Runs on the same simulator take turns, from any checkout, so one run never shuts the
+# device down while another is still using it. The lock is held on file descriptor 9 until
+# this script exits, so the file needn't be deleted. Commands that can leave daemons running
+# get descriptor 9 closed (9>&-), so a leftover daemon can't hold the lock after this exits.
+lock_file="${TMPDIR:-/tmp}/bricksweep-test-$simulator_udid.lock"
+exec 9>>"$lock_file"
+lock() { perl -MFcntl=:flock -e 'open(my $fd, ">&=", 9) or die "$!\n"; flock($fd, LOCK_EX | ($ARGV[0] ? LOCK_NB : 0)) or exit 1' "$@"; }
+if ! lock nonblocking; then
+    echo "Waiting for another test run on '$simulator_name' to finish"
+    lock || fail "couldn't lock $lock_file"
+fi
+
 # Boot the simulator here rather than letting xcodebuild do it, so it is still running
 # when diagnostics are collected. Shut it down afterwards if this script started it.
 if ! xcrun simctl list devices | grep -q "($simulator_udid) (Booted)"; then
@@ -78,7 +90,7 @@ if ! xcrun simctl list devices | grep -q "($simulator_udid) (Booted)"; then
     fi
     echo "Booting '$simulator_name' (iOS $simulator_os)"
 fi
-xcrun simctl bootstatus "$simulator_udid" -b >/dev/null
+xcrun simctl bootstatus "$simulator_udid" -b >/dev/null 9>&-
 
 # The project is generated, not committed.
 xcodegen generate --quiet
@@ -112,7 +124,7 @@ fi
 log="${result_bundle%.xcresult}.log"
 started_at="$(date '+%Y-%m-%d %H:%M:%S')"
 status=0
-"${test_command[@]}" 2>&1 | tee "$log" | "${formatter[@]}" || status=$?
+"${test_command[@]}" 2>&1 9>&- | tee "$log" | "${formatter[@]}" || status=$?
 
 # The result bundle's counts cover Swift Testing and XCTest alike. The console's XCTest
 # counts can't be trusted: after a UI test fails, the runner restarts and reports 0.

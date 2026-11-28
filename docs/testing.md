@@ -25,7 +25,7 @@ The script generates `BrickSweep.xcodeproj` with XcodeGen first, so there is no 
 | Result bundle | `build/TestResults/<scope>-<UTC timestamp>.xcresult` |
 | Raw log | Same path as the result bundle, ending `.log` |
 | Results and coverage | Same path, ending `-summary.json` (pass/fail counts and failures) and `-coverage.json` (per-target coverage) |
-| Simulator | One device for everything in this repo, tests and App Store screenshots alike. The script boots it, and shuts it down afterwards if it wasn't already running |
+| Simulator | One device for everything in this repo, tests and App Store screenshots alike. The script boots it, and shuts it down afterwards if it wasn't already running. Runs on the same simulator take turns: a second run waits for the first to finish, so it can't shut the device down mid-run |
 | Signing | Off (`CODE_SIGNING_ALLOWED=NO`); simulator builds don't need it and CI has no identity |
 | CI runner | GitHub-hosted `xcode-27` image, which has Xcode 27.2 and the iPhone 18 Pro Max on iOS 27.2 |
 
