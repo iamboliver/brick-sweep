@@ -9,6 +9,8 @@ on:
 
 permissions:
   contents: read
+  # To download main's coverage history from an earlier run.
+  actions: read
 
 # A newer push to a pull request supersedes the run in progress. Pushes to main get a
 # group each, because GitHub keeps only one pending run per group and would otherwise
@@ -31,6 +33,37 @@ jobs:
         env:
           RESULT_BUNDLE_PATH: build/TestResults/unit.xcresult
         run: scripts/test.sh unit
+
+      # Pushes to main keep a coverage history as an artifact: each one downloads the last
+      # and adds its own coverage. Its last entry is the baseline a run is compared with.
+      - name: Report coverage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=coverage-history&per_page=100" \
+            --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main")] | max_by(.created_at) | .workflow_run.id // empty')"
+          if [[ -n "$run_id" ]]; then
+            gh run download "$run_id" --name coverage-history --dir build/coverage-baseline ||
+              echo "::warning::Couldn't download the coverage history from run $run_id"
+          fi
+          scripts/coverage.sh report build/TestResults/unit-coverage.json build/coverage-baseline/coverage-history.jsonl
+
+      - name: Record coverage history
+        if: github.event_name == 'push'
+        run: |
+          mkdir -p build/coverage-history
+          {
+            tail -n 99 build/coverage-baseline/coverage-history.jsonl 2>/dev/null || true
+            jq -c . build/TestResults/unit-coverage.json
+          } > build/coverage-history/coverage-history.jsonl
+
+      - name: Upload coverage history
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-history
+          path: build/coverage-history/coverage-history.jsonl
+          retention-days: 90
 
       - name: Upload test results
         if: failure()

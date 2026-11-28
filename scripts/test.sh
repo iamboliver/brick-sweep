@@ -132,13 +132,17 @@ results="${result_bundle%.xcresult}-summary.json"
 coverage="${result_bundle%.xcresult}-coverage.json"
 if [[ -d "$result_bundle" ]]; then
     xcrun xcresulttool get test-results summary --path "$result_bundle" > "$results" 2>/dev/null || true
-    # Coverage is recorded on every run; bs-fpk.1 builds a trend from it.
-    xcrun xccov view --report --only-targets --json "$result_bundle" > "$coverage" 2>/dev/null || true
+    # Coverage is recorded on every run; CI compares it with main's (scripts/coverage.sh).
+    scripts/coverage.sh summary "$result_bundle" > "$coverage" 2>/dev/null || true
 fi
 
 summary="$(
     if [[ -s "$results" ]]; then
         jq -r '"Tests: \(.passedTests) passed, \(.failedTests) failed, \(.skippedTests) skipped (\(.result))"' "$results" || true
+    fi
+    if [[ -s "$coverage" ]]; then
+        jq -r 'def percent: if .total == 0 then "-" else "\(.covered / .total * 1000 | round / 10)%" end;
+            "Coverage: \(.lines | percent) of lines, \(.functions | percent) of functions in the app"' "$coverage" || true
     fi
     grep -E '\*\* (TEST|BUILD) (SUCCEEDED|FAILED)' "$log" || true
 )"
