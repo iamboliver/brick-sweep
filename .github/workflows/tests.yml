@@ -9,6 +9,8 @@ on:
 
 permissions:
   contents: read
+  # To download main's coverage from earlier runs.
+  actions: read
 
 # A newer push to a pull request supersedes the run in progress. Pushes to main get a
 # group each, because GitHub keeps only one pending run per group and would otherwise
@@ -31,6 +33,35 @@ jobs:
         env:
           RESULT_BUNDLE_PATH: build/TestResults/unit.xcresult
         run: scripts/test.sh unit
+
+      - name: Test coverage scripts
+        run: scripts/coverage-test.sh
+
+      # Coverage is reported, never enforced: anything going wrong from here is a warning,
+      # and continue-on-error keeps even an unexpected failure from failing the check.
+      # Each push to main uploads its coverage, and runs compare theirs with main's latest.
+      - name: Report coverage
+        id: coverage
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/coverage.sh history build/coverage-history.jsonl
+          if scripts/coverage.sh report build/TestResults/unit-coverage.json build/coverage-history.jsonl; then
+            echo "reported=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Coverage::Couldn't report this run's coverage, so it isn't recorded"
+          fi
+
+      - name: Record coverage
+        if: github.event_name == 'push' && steps.coverage.outputs.reported == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-summary
+          path: build/TestResults/unit-coverage.json
+          retention-days: 90
+          overwrite: true
 
       - name: Upload test results
         if: failure()

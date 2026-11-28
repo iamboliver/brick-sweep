@@ -85,6 +85,9 @@ schemes:
       storeKitConfiguration: BrickSweep.storekit
     test:
       config: Debug
+      # Reaches the app only when it hosts the unit tests; UI tests launch it with their own.
+      environmentVariables:
+        BRICKSWEEP_UNIT_TEST: "1"
       targets:
         - BrickSweepTests
         - BrickSweepUITests
