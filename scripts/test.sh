@@ -141,7 +141,7 @@ summary="$(
         jq -r '"Tests: \(.passedTests) passed, \(.failedTests) failed, \(.skippedTests) skipped (\(.result))"' "$results" || true
     fi
     if [[ -s "$coverage" ]]; then
-        jq -r 'def percent: if .total == 0 then "-" else "\(.covered / .total * 1000 | round / 10)%" end;
+        jq -r 'def percent: if .total == 0 then "-" else .covered / .total * 1000 | round | "\(. / 10 | floor).\(. % 10)%" end;
             "Coverage: \(.lines | percent) of lines, \(.functions | percent) of functions in the app"' "$coverage" || true
     fi
     grep -E '\*\* (TEST|BUILD) (SUCCEEDED|FAILED)' "$log" || true

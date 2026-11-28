@@ -31,7 +31,7 @@ The script generates `BrickSweep.xcodeproj` with XcodeGen first, so there is no 
 
 `build/` is gitignored. Each run writes a new result bundle because `xcodebuild` won't overwrite one, so old bundles collect in `build/TestResults/` until you delete them.
 
-Console output goes through `xcbeautify` when it is installed (CI has it). `xcbeautify` doesn't show all Swift Testing output, so the script also saves the raw `xcodebuild` output as the `.log` file. It finishes with a summary: pass, fail and skip counts from the result bundle, which cover Swift Testing and XCTest alike (for example `Tests: 123 passed, 0 failed, 0 skipped (Passed)`), the app's coverage (`Coverage: 28.6% of lines, 36.3% of functions in the app`), then whether the run succeeded. In GitHub Actions it also writes that summary to the run's summary page.
+Console output goes through `xcbeautify` when it is installed (CI has it). `xcbeautify` doesn't show all Swift Testing output, so the script also saves the raw `xcodebuild` output as the `.log` file. It finishes with a summary: pass, fail and skip counts from the result bundle, which cover Swift Testing and XCTest alike (for example `Tests: 123 passed, 0 failed, 0 skipped (Passed)`), the app's coverage (`Coverage: 15.7% of lines, 26.0% of functions in the app`), then whether the run succeeded. In GitHub Actions it also writes that summary to the run's summary page.
 
 Open a result bundle in Xcode to see failures, logs and attachments:
 
@@ -58,14 +58,14 @@ Coverage is recorded on every run, pass or fail.
 
 `scripts/coverage.sh` turns a result bundle's coverage into a summary and reports it. Only the app's own code counts: files under `BrickSweep/` in the `BrickSweep.app` target. That leaves out the test targets and anything generated into derived data or pulled in from packages, the same way on every run. The summary has line and function coverage (a function counts once it has run at all) for the app and for each folder under `BrickSweep/` (`API`, `App`, `Models`, `Services`, `Utilities`, `ViewModels`, `Views`).
 
-Views mostly show low coverage because pull requests run only the unit tests and only the UI tests drive views. The per-folder figures keep that from hiding how well the logic layers are covered.
+Unit tests run inside the app, which would normally draw its real screens from whatever the simulator has saved and add that to the coverage. While it hosts unit tests (`BRICKSWEEP_UNIT_TEST=1`, set in the scheme's test action in `project.yml`), the app instead shows nothing, keeps its collection in memory and leaves StoreKit alone, so unit test coverage counts only what the tests run and is the same locally and in CI. Views show almost no coverage because only the UI tests drive them, and pull requests run only the unit tests. The per-folder figures keep that from hiding how well the logic layers are covered.
 
 ### In CI
 
 After the unit tests pass, CI compares their coverage with main's:
 
 - The run's summary page gets a table of coverage by folder, with the change in percentage points against main and, beneath it, the last ten runs on main.
-- The headline (for example `28.6% of lines (+0.5), 36.3% of functions (0.0), against main at cb7952d`) becomes an annotation on the run and the pull request. It's a warning if line or function coverage fell by 0.1 points or more, and a notice otherwise.
+- The headline (for example `15.7% of lines (+0.3), 26.0% of functions (0.0), against main at 4ae86e8`) becomes an annotation on the run and the pull request. It's a warning if line or function coverage fell by 0.1 points or more, and a notice otherwise.
 - Coverage never fails the check. There's no threshold yet, see below.
 
 The baseline is kept as the `coverage-history` artifact: every passing push to `main` downloads the newest one, adds a line with its own coverage summary (keeping the last 100) and uploads it again, kept for 90 days. Each run, pull request or push, compares itself with the last line. If no run on `main` has uploaded the history in the last 90 days, the next push to `main` starts it again, and until then reports say there's no baseline. Two pushes to `main` that run at the same time both start from the same history, so one of their entries is lost; that only thins the trend.
@@ -74,25 +74,25 @@ The baseline is kept as the `coverage-history` artifact: every passing push to `
 
 ```bash
 scripts/test.sh
-scripts/coverage.sh report build/TestResults/unit-20261128-212357-coverage.json
+scripts/coverage.sh report build/TestResults/unit-20261128-223024-coverage.json
 ```
 
 prints the same table, without changes unless you pass a history file as a second argument (download one with `gh run download <run id> --name coverage-history`). `scripts/coverage.sh summary <result bundle>` writes the summary JSON for any result bundle.
 
 ### Thresholds later
 
-The first baseline, from the unit tests on `cb7952d`:
+The first baseline, from the unit tests on this change:
 
 | Folder | Lines | Functions |
 |-|-:|-:|
-| API | 33.5% | 42.4% |
-| App | 72.7% | 83.3% |
+| API | 29.2% | 27.3% |
+| App | 30.3% | 40.0% |
 | Models | 76.1% | 68.3% |
 | Services | 92.3% | 89.8% |
 | Utilities | 30.7% | 50.0% |
 | ViewModels | 66.2% | 58.7% |
-| Views | 15.0% | 12.9% |
-| **All** | 28.6% | 36.3% |
+| Views | 0.3% | 1.2% |
+| **All** | 15.7% | 26.0% |
 
 A single app-wide threshold would mostly measure how much view code there is. When thresholds are wanted, set them per folder on the logic layers, `Models`, `Services`, `ViewModels` and `API`, each a couple of points below its current line coverage, and raise them as tests are added (the open test epics will move `API` and `Models` most). Leave `App`, `Utilities` and `Views` without one until the UI tests run in CI and their coverage is merged in. Fail a pull request only when a folder drops below its threshold, not on any drop, so small refactors don't block.
 
